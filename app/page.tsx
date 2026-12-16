@@ -29,7 +29,7 @@ type StatusData = {
 type LogItem = {
   id: number;
   sesi: string;
-  status: string;
+  status: string; // "Diambil" | "Masih Ada" | "Terlewat"
   created_at: string;
 };
 
@@ -64,11 +64,9 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [saving, setSaving] = useState(false);
 
-  // Jam Live & Jadwal Berikutnya
   const [currentTime, setCurrentTime] = useState<string>("");
   const [nextSchedule, setNextSchedule] = useState<string>("-");
 
-  // Custom Toast Notification (pengganti alert bawaan browser)
   const [toast, setToast] = useState<ToastState>({
     show: false,
     title: "",
@@ -119,7 +117,7 @@ export default function DashboardPage() {
     if (logData) setLogs(logData);
   };
 
-  // 2. Koneksi MQTT over WebSocket (WSS)
+  // 2. Koneksi MQTT over WebSocket Secure (WSS)
   useEffect(() => {
     fetchInitialData();
 
@@ -265,7 +263,7 @@ export default function DashboardPage() {
   // 5. Fungsi Export Riwayat ke CSV
   const handleExportCSV = () => {
     if (logs.length === 0) return;
-    const header = "Waktu,Sesi,Status\n";
+    const header = "Waktu,Sesi,Status Pengambilan\n";
     const rows = logs
       .map(
         (log) =>
@@ -277,30 +275,36 @@ export default function DashboardPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `riwayat-smart-medicine-box-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `dose-removal-smart-medicine-box-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
 
     showToast(
       "Export CSV Berhasil",
-      "File riwayat kepatuhan obat berhasil diunduh.",
+      "File riwayat pengambilan dosis berhasil diunduh.",
       "success"
     );
   };
 
-  // Hitung Statistik & Data Grafik Kepatuhan
-  const totalLogs = logs.length;
+  // Hitung Statistik Dose-Removal (Pembagi mencakup Diambil + Masih Ada + Terlewat)
   const totalDiambil = logs.filter((l) => l.status === "Diambil").length;
-  const kepatuhanPersen =
-    totalLogs > 0 ? Math.round((totalDiambil / totalLogs) * 100) : 0;
+  const totalMasihAda = logs.filter((l) => l.status === "Masih Ada").length;
+  const totalTerlewat = logs.filter((l) => l.status === "Terlewat").length;
+  const totalJadwalTercatat = totalDiambil + totalMasihAda + totalTerlewat;
+
+  const doseRemovalPersen =
+    totalJadwalTercatat > 0
+      ? Math.round((totalDiambil / totalJadwalTercatat) * 100)
+      : 0;
 
   const chartData = ["Pagi", "Siang", "Malam"].map((sesi) => {
     const perSesi = logs.filter((l) => l.sesi === sesi);
     const diambil = perSesi.filter((l) => l.status === "Diambil").length;
-    const terlewat = perSesi.length - diambil;
-    const persen =
-      perSesi.length > 0 ? Math.round((diambil / perSesi.length) * 100) : 0;
-    return { sesi, diambil, terlewat, total: perSesi.length, persen };
+    const masihAda = perSesi.filter((l) => l.status === "Masih Ada").length;
+    const terlewat = perSesi.filter((l) => l.status === "Terlewat").length;
+    const total = diambil + masihAda + terlewat;
+    const persen = total > 0 ? Math.round((diambil / total) * 100) : 0;
+    return { sesi, diambil, masihAda, terlewat, total, persen };
   });
 
   const boxes = [
@@ -365,24 +369,21 @@ export default function DashboardPage() {
             <div>
               <h1 className="text-xl font-bold">Smart Medicine Box</h1>
               <p className="text-sm text-slate-500">
-                Monitoring & Kontrol 3 Kotak Obat (Pagi, Siang, Malam)
+                Pemantauan Pengambilan Dosis & Kontrol 3 Kotak Obat
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {/* Jam Live */}
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 font-mono font-semibold">
               <Clock className="w-4 h-4 text-slate-500" />
               {currentTime || "--:--:--"}
             </div>
 
-            {/* Jadwal Berikutnya */}
             <div className="inline-flex items-center px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 font-medium">
               Berikutnya: <span className="font-bold ml-1">{nextSchedule}</span>
             </div>
 
-            {/* Status MQTT */}
             <div
               className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full font-medium ${
                 connected
@@ -401,8 +402,8 @@ export default function DashboardPage() {
           <div className="flex items-center gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-rose-800 animate-pulse">
             <BellRing className="w-5 h-5 text-rose-600 shrink-0" />
             <p className="text-sm font-semibold">
-              Waktunya Minum Obat Sesi{" "}
-              {status.alarm === 1 ? "Pagi" : status.alarm === 2 ? "Siang" : "Malam"}!
+              Jadwal Pengambilan Obat Sesi{" "}
+              {status.alarm === 1 ? "Pagi" : status.alarm === 2 ? "Siang" : "Malam"} Aktif!
               Dekatkan tangan ke sensor Smart Medicine Box untuk membuka kotak.
             </p>
           </div>
@@ -466,11 +467,10 @@ export default function DashboardPage() {
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex items-center gap-2 mb-4">
             <Clock className="w-5 h-5 text-blue-600" />
-            <h2 className="text-lg font-semibold">Pengaturan Jadwal Minum Obat</h2>
+            <h2 className="text-lg font-semibold">Pengaturan Jadwal Obat</h2>
           </div>
 
           <form onSubmit={handleSaveSchedule} className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Pagi */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
               <label className="block text-sm font-semibold mb-2">Jadwal Pagi</label>
               <div className="flex items-center gap-2">
@@ -494,7 +494,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Siang */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
               <label className="block text-sm font-semibold mb-2">Jadwal Siang</label>
               <div className="flex items-center gap-2">
@@ -518,7 +517,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Malam */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
               <label className="block text-sm font-semibold mb-2">Jadwal Malam</label>
               <div className="flex items-center gap-2">
@@ -555,27 +553,34 @@ export default function DashboardPage() {
           </form>
         </section>
 
-        {/* Evaluasi & Grafik Kepatuhan */}
+        {/* Evaluasi Persentase Pengambilan Dosis (Dose-Removal Rate) */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
             <div className="flex items-center gap-2.5">
               <BarChart3 className="w-5 h-5 text-emerald-600" />
               <div>
-                <h2 className="text-lg font-semibold">Evaluasi Kepatuhan Minum Obat</h2>
+                <h2 className="text-lg font-semibold">
+                  Evaluasi Pengambilan Dosis (Dose-Removal)
+                </h2>
                 <p className="text-sm text-slate-500">
-                  Ringkasan perbandingan obat diambil vs masih ada per sesi
+                  Rasio dosis terambil dari total seluruh sesi tercatat (termasuk sesi terlewat); tidak memverifikasi obat ditelan
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2">
               <div>
-                <p className="text-xs font-medium text-emerald-700">Tingkat Kepatuhan</p>
-                <p className="text-2xl font-bold text-emerald-600">{kepatuhanPersen}%</p>
+                <p className="text-xs font-medium text-emerald-700">
+                  Persentase Pengambilan Dosis
+                </p>
+                <p className="text-2xl font-bold text-emerald-600">
+                  {doseRemovalPersen}%
+                </p>
               </div>
-              <div className="border-l border-emerald-200 pl-3 text-right text-xs text-slate-600">
+              <div className="border-l border-emerald-200 pl-3 text-right text-xs text-slate-600 space-y-0.5">
                 <p>Diambil: <b>{totalDiambil}</b></p>
-                <p>Total Log: <b>{totalLogs}</b></p>
+                <p>Masih Ada: <b>{totalMasihAda}</b> • Terlewat: <b>{totalTerlewat}</b></p>
+                <p>Total Sesi: <b>{totalJadwalTercatat}</b></p>
               </div>
             </div>
           </div>
@@ -583,10 +588,10 @@ export default function DashboardPage() {
           <div className="space-y-4">
             {chartData.map((item) => (
               <div key={item.sesi}>
-                <div className="flex justify-between text-sm mb-1">
+                <div className="flex flex-wrap justify-between text-sm mb-1 gap-1">
                   <span className="font-semibold text-slate-700">Sesi {item.sesi}</span>
                   <span className="text-slate-500">
-                    {item.diambil} Diambil • {item.terlewat} Masih Ada ({item.persen}%)
+                    {item.diambil} Diambil • {item.masihAda} Masih Ada • {item.terlewat} Terlewat ({item.persen}%)
                   </span>
                 </div>
                 <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -600,12 +605,12 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* Tabel Riwayat Kepatuhan */}
+        {/* Tabel Riwayat Pengambilan Dosis */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2">
               <History className="w-5 h-5 text-blue-600" />
-              <h2 className="text-lg font-semibold">Riwayat Pengambilan Obat</h2>
+              <h2 className="text-lg font-semibold">Riwayat Pengambilan Dosis</h2>
             </div>
 
             <button
@@ -624,14 +629,14 @@ export default function DashboardPage() {
                 <tr>
                   <th className="py-3 px-4">Waktu</th>
                   <th className="py-3 px-4">Sesi</th>
-                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Status Pengambilan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {logs.length === 0 ? (
                   <tr>
                     <td colSpan={3} className="py-6 text-center text-slate-400">
-                      Belum ada riwayat pengambilan obat.
+                      Belum ada riwayat pengambilan dosis.
                     </td>
                   </tr>
                 ) : (
@@ -646,7 +651,9 @@ export default function DashboardPage() {
                           className={`px-2.5 py-1 rounded-full text-xs font-medium ${
                             log.status === "Diambil"
                               ? "bg-emerald-100 text-emerald-700"
-                              : "bg-rose-100 text-rose-700"
+                              : log.status === "Masih Ada"
+                              ? "bg-rose-100 text-rose-700"
+                              : "bg-amber-100 text-amber-700"
                           }`}
                         >
                           {log.status}
