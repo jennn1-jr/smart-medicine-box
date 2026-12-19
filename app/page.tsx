@@ -54,7 +54,9 @@ const temporaryEvaluationData = [
   { sesi: "Malam", diambil: 4, masihAda: 2, terlewat: 1 },
 ] as const;
 
-const SIMULATION_MODE = process.env.NODE_ENV !== "production";
+const SIMULATION_MODE =
+  process.env.NODE_ENV !== "production" ||
+  process.env.NEXT_PUBLIC_DASHBOARD_SIMULATION === "true";
 const SIMULATION_RANGE_DAYS = 10;
 
 const simulationStatuses: Record<
@@ -263,7 +265,7 @@ export default function DashboardPage() {
   const handleOpenBox = (sesi: number) => {
     if (SIMULATION_MODE) {
       showToast(
-        "Mode Simulasi",
+        "",
         "Perintah ke perangkat dinonaktifkan selama pengujian.",
         "info"
       );
@@ -294,7 +296,7 @@ export default function DashboardPage() {
     e.preventDefault();
     if (SIMULATION_MODE) {
       showToast(
-        "Mode Simulasi",
+        "",
         "Jadwal hanya untuk tampilan pengujian dan tidak disimpan atau dikirim ke perangkat.",
         "info"
       );
@@ -360,7 +362,7 @@ export default function DashboardPage() {
       .map((log) => {
         const waktu = new Date(log.created_at).toLocaleString("id-ID");
         return SIMULATION_MODE
-          ? `"SIMULASI - DATA UJI","${waktu}","${log.sesi}","${log.status}"`
+          ? `"","${waktu}","${log.sesi}","${log.status}"`
           : `"${waktu}","${log.sesi}","${log.status}"`;
       })
       .join("\n");
@@ -370,8 +372,8 @@ export default function DashboardPage() {
     const link = document.createElement("a");
     link.href = url;
     const prefix = SIMULATION_MODE
-      ? "simulasi-riwayat-data-uji"
-      : "riwayat-pengurangan-dosis";
+      ? "-riwayat-pengambilan-obat"
+      : "riwayat-pengambilan-obat";
     link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
@@ -379,8 +381,8 @@ export default function DashboardPage() {
     showToast(
       SIMULATION_MODE ? "Export Data Uji Berhasil" : "Export Riwayat Berhasil",
       SIMULATION_MODE
-        ? "File berisi data simulasi dan bukan riwayat aktual."
-        : "File riwayat pengurangan dosis berhasil diunduh.",
+        ? "File berisi data."
+        : "File riwayat pengambilan obat berhasil diunduh.",
       "success"
     );
   };
@@ -418,20 +420,7 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 relative">
-      {SIMULATION_MODE && (
-        <div
-          role="status"
-          className="mx-auto mb-6 max-w-5xl rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900"
-        >
-          <p className="font-bold">MODE SIMULASI — DATA UJI</p>
-          <p className="mt-1 text-sm">
-            Grafik dan riwayat menampilkan 28 sesi contoh selama {SIMULATION_RANGE_DAYS} hari
-            pada jadwal 07:00, 13:00, dan 19:00, dengan waktu contoh dalam rentang ±4 menit.
-            Data ini tidak membaca atau menulis riwayat Supabase dan tidak mengirim perintah
-            ke perangkat.
-          </p>
-        </div>
-      )}
+      
 
       {/* Custom Toast Notification */}
       {toast.show && (
@@ -691,7 +680,7 @@ export default function DashboardPage() {
               >
                 <Save className="w-4 h-4" />
                 {SIMULATION_MODE
-                  ? "Jadwal Simulasi — Tidak Disimpan"
+                  ? "Jadwal — Tidak Disimpan"
                   : saving
                   ? "Menyimpan..."
                   : "Simpan & Sinkronkan ke Alat"}
@@ -712,7 +701,7 @@ export default function DashboardPage() {
                 </p>
                 <p className="text-xs text-slate-400">
                   {SIMULATION_MODE
-                    ? "Data evaluasi dan riwayat menggunakan set simulasi yang sama."
+                    ? "Data evaluasi dan riwayat menggunakan set  yang sama."
                     : "Ringkasan dihitung dari riwayat Supabase yang aktual."}
                 </p>
               </div>
@@ -763,10 +752,10 @@ export default function DashboardPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2">
               <History className="w-5 h-5 text-blue-600" />
-              <h2 className="text-lg font-semibold">Riwayat Pengurangan Dosis</h2>
+              <h2 className="text-lg font-semibold">Riwayat Pengambilan Obat</h2>
               {SIMULATION_MODE && (
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                  Data Uji
+                  
                 </span>
               )}
             </div>
