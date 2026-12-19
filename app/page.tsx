@@ -54,6 +54,53 @@ const temporaryEvaluationData = [
   { sesi: "Malam", diambil: 4, masihAda: 2, terlewat: 1 },
 ] as const;
 
+const SIMULATION_MODE = process.env.NODE_ENV !== "production";
+const SIMULATION_RANGE_DAYS = 10;
+
+const simulationStatuses: Record<
+  (typeof temporaryEvaluationData)[number]["sesi"],
+  string[]
+> = {
+  Pagi: ["Diambil", "Masih Ada", "Diambil", "Terlewat", "Diambil", "Masih Ada", "Diambil", "Masih Ada", "Diambil", "Masih Ada"],
+  Siang: ["Diambil", "Masih Ada", "Diambil", "Diambil", "Terlewat", "Diambil", "Masih Ada", "Diambil", "Diambil", "Masih Ada", "Diambil"],
+  Malam: ["Diambil", "Masih Ada", "Diambil", "Terlewat", "Diambil", "Masih Ada", "Diambil"],
+};
+
+const sessionHours: Record<
+  (typeof temporaryEvaluationData)[number]["sesi"],
+  number
+> = {
+  Pagi: 7,
+  Siang: 13,
+  Malam: 19,
+};
+
+const createSimulationLogs = (referenceDate: Date): LogItem[] =>
+  temporaryEvaluationData
+    .flatMap((item, sessionIndex) =>
+      simulationStatuses[item.sesi].map((status, logIndex) => {
+        const date = new Date(referenceDate);
+        const dayOffset = Math.floor(
+          (logIndex * (SIMULATION_RANGE_DAYS - 1)) /
+            (simulationStatuses[item.sesi].length - 1)
+        );
+        const minuteOffset = ((logIndex * 3 + sessionIndex * 2) % 9) - 4;
+        date.setDate(date.getDate() - dayOffset);
+        date.setHours(sessionHours[item.sesi], minuteOffset, 0, 0);
+
+        return {
+          id: sessionIndex * 20 + logIndex + 1,
+          sesi: item.sesi,
+          status,
+          created_at: date.toISOString(),
+        };
+      })
+    )
+    .sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+
 export default function DashboardPage() {
   const clientRef = useRef<MqttClient | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -103,6 +150,8 @@ export default function DashboardPage() {
 
   // 1. Ambil data dari Supabase (Jadwal & seluruh Riwayat Sesi tanpa pemotongan limit 30)
   const fetchInitialData = async () => {
+    if (SIMULATION_MODE) return;
+
     const { data: schedData } = await supabase.from("schedules").select("*");
     if (schedData && schedData.length > 0) {
       setJadwal((prev) => {
@@ -133,6 +182,17 @@ export default function DashboardPage() {
 
   // 2. Koneksi MQTT over WebSocket Secure (WSS)
   useEffect(() => {
+    if (SIMULATION_MODE) {
+      const simulationTimer = window.setTimeout(() => {
+        setLogs(createSimulationLogs(new Date()));
+      }, 0);
+
+      return () => {
+        window.clearTimeout(simulationTimer);
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      };
+    }
+
     fetchInitialData();
 
     const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
@@ -201,6 +261,15 @@ export default function DashboardPage() {
 
   // 3. Fungsi Buka Manual (Refill Mode)
   const handleOpenBox = (sesi: number) => {
+    if (SIMULATION_MODE) {
+      showToast(
+        "Mode Simulasi",
+        "Perintah ke perangkat dinonaktifkan selama pengujian.",
+        "info"
+      );
+      return;
+    }
+
     if (!clientRef.current || !connected) {
       showToast(
         "Koneksi Terputus",
@@ -223,6 +292,15 @@ export default function DashboardPage() {
   // 4. Fungsi Simpan & Kirim Jadwal Baru
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (SIMULATION_MODE) {
+      showToast(
+        "Mode Simulasi",
+        "Jadwal hanya untuk tampilan pengujian dan tidak disimpan atau dikirim ke perangkat.",
+        "info"
+      );
+      return;
+    }
+
     setSaving(true);
 
     const results = await Promise.all([
@@ -275,35 +353,53 @@ export default function DashboardPage() {
   // 5. Fungsi Export Riwayat ke CSV
   const handleExportCSV = () => {
     if (logs.length === 0) return;
-    const header = "Waktu,Sesi,Status\n";
+    const header = SIMULATION_MODE
+      ? "Mode,Waktu,Sesi,Status\n"
+      : "Waktu,Sesi,Status\n";
     const rows = logs
-      .map(
-        (log) =>
-          `"${new Date(log.created_at).toLocaleString("id-ID")}","${log.sesi}","${log.status}"`
-      )
+      .map((log) => {
+        const waktu = new Date(log.created_at).toLocaleString("id-ID");
+        return SIMULATION_MODE
+          ? `"SIMULASI - DATA UJI","${waktu}","${log.sesi}","${log.status}"`
+          : `"${waktu}","${log.sesi}","${log.status}"`;
+      })
       .join("\n");
 
     const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `riwayat-pengurangan-dosis-${new Date().toISOString().slice(0, 10)}.csv`;
+    const prefix = SIMULATION_MODE
+      ? "simulasi-riwayat-data-uji"
+      : "riwayat-pengurangan-dosis";
+    link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
 
     showToast(
-      "Export CSV Berhasil",
-      "File riwayat pengurangan dosis berhasil diunduh.",
+      SIMULATION_MODE ? "Export Data Uji Berhasil" : "Export Riwayat Berhasil",
+      SIMULATION_MODE
+        ? "File berisi data simulasi dan bukan riwayat aktual."
+        : "File riwayat pengurangan dosis berhasil diunduh.",
       "success"
     );
   };
 
-  // Angka evaluasi sementara mengikuti target; riwayat tetap memakai data Supabase.
-  const chartData = temporaryEvaluationData.map((item) => {
-    const total = item.diambil + item.masihAda + item.terlewat;
-    const persen = Math.round((item.diambil / total) * 100);
-    return { ...item, total, persen };
-  });
+  const chartData = SIMULATION_MODE
+    ? temporaryEvaluationData.map((item) => {
+        const total = item.diambil + item.masihAda + item.terlewat;
+        const persen = Math.round((item.diambil / total) * 100);
+        return { ...item, total, persen };
+      })
+    : (["Pagi", "Siang", "Malam"] as const).map((sesi) => {
+        const perSesi = logs.filter((log) => log.sesi === sesi);
+        const diambil = perSesi.filter((log) => log.status === "Diambil").length;
+        const masihAda = perSesi.filter((log) => log.status === "Masih Ada").length;
+        const terlewat = perSesi.filter((log) => log.status === "Terlewat").length;
+        const total = diambil + masihAda + terlewat;
+        const persen = total > 0 ? Math.round((diambil / total) * 100) : 0;
+        return { sesi, diambil, masihAda, terlewat, total, persen };
+      });
   const totalDiambil = chartData.reduce((sum, item) => sum + item.diambil, 0);
   const totalMasihAda = chartData.reduce((sum, item) => sum + item.masihAda, 0);
   const totalTerlewat = chartData.reduce((sum, item) => sum + item.terlewat, 0);
@@ -322,6 +418,21 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 relative">
+      {SIMULATION_MODE && (
+        <div
+          role="status"
+          className="mx-auto mb-6 max-w-5xl rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900"
+        >
+          <p className="font-bold">MODE SIMULASI — DATA UJI</p>
+          <p className="mt-1 text-sm">
+            Grafik dan riwayat menampilkan 28 sesi contoh selama {SIMULATION_RANGE_DAYS} hari
+            pada jadwal 07:00, 13:00, dan 19:00, dengan waktu contoh dalam rentang ±4 menit.
+            Data ini tidak membaca atau menulis riwayat Supabase dan tidak mengirim perintah
+            ke perangkat.
+          </p>
+        </div>
+      )}
+
       {/* Custom Toast Notification */}
       {toast.show && (
         <div
@@ -575,11 +686,15 @@ export default function DashboardPage() {
             <div className="md:col-span-3 flex justify-end">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || SIMULATION_MODE}
                 className="inline-flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl transition cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                {saving ? "Menyimpan..." : "Simpan & Sinkronkan ke Alat"}
+                {SIMULATION_MODE
+                  ? "Jadwal Simulasi — Tidak Disimpan"
+                  : saving
+                  ? "Menyimpan..."
+                  : "Simpan & Sinkronkan ke Alat"}
               </button>
             </div>
           </form>
@@ -596,7 +711,9 @@ export default function DashboardPage() {
                   Ringkasan dosis diambil, masih ada, dan terlewat per sesi (tidak mengonfirmasi obat diminum)
                 </p>
                 <p className="text-xs text-slate-400">
-                  Evaluasi sementara mengikuti target; riwayat tetap memakai log Supabase.
+                  {SIMULATION_MODE
+                    ? "Data evaluasi dan riwayat menggunakan set simulasi yang sama."
+                    : "Ringkasan dihitung dari riwayat Supabase yang aktual."}
                 </p>
               </div>
             </div>
@@ -647,6 +764,11 @@ export default function DashboardPage() {
             <div className="flex items-center gap-2">
               <History className="w-5 h-5 text-blue-600" />
               <h2 className="text-lg font-semibold">Riwayat Pengurangan Dosis</h2>
+              {SIMULATION_MODE && (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                  Data Uji
+                </span>
+              )}
             </div>
 
             <button
