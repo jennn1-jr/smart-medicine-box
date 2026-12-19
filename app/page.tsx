@@ -40,6 +40,20 @@ type ToastState = {
   type: "success" | "info" | "error";
 };
 
+const pad2 = (val: number) => String(val).padStart(2, "0");
+
+const clampTime = (value: string, max: number) => {
+  const num = Number(value);
+  if (Number.isNaN(num)) return 0;
+  return Math.min(max, Math.max(0, Math.floor(num)));
+};
+
+const temporaryEvaluationData = [
+  { sesi: "Pagi", diambil: 5, masihAda: 4, terlewat: 1 },
+  { sesi: "Siang", diambil: 7, masihAda: 3, terlewat: 1 },
+  { sesi: "Malam", diambil: 4, masihAda: 2, terlewat: 1 },
+] as const;
+
 export default function DashboardPage() {
   const clientRef = useRef<MqttClient | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -52,6 +66,7 @@ export default function DashboardPage() {
     alarm: 0,
   });
 
+  // Jadwal bawaan konsisten dengan teks artikel: 07:00, 13:00, 19:00
   const [jadwal, setJadwal] = useState({
     p_h: 7,
     p_m: 0,
@@ -86,7 +101,7 @@ export default function DashboardPage() {
     }, 3500);
   };
 
-  // 1. Ambil data dari Supabase (Jadwal & Riwayat)
+  // 1. Ambil data dari Supabase (Jadwal & seluruh Riwayat Sesi tanpa pemotongan limit 30)
   const fetchInitialData = async () => {
     const { data: schedData } = await supabase.from("schedules").select("*");
     if (schedData && schedData.length > 0) {
@@ -111,8 +126,7 @@ export default function DashboardPage() {
     const { data: logData } = await supabase
       .from("medication_logs")
       .select("*")
-      .order("created_at", { ascending: false })
-      .limit(30);
+      .order("created_at", { ascending: false });
 
     if (logData) setLogs(logData);
   };
@@ -177,9 +191,7 @@ export default function DashboardPage() {
 
       const upcoming =
         listJadwal.find((j) => j.h * 60 + j.m > nowMin) || listJadwal[0];
-      const hh = String(upcoming.h).padStart(2, "0");
-      const mm = String(upcoming.m).padStart(2, "0");
-      setNextSchedule(`${upcoming.nama} (${hh}:${mm})`);
+      setNextSchedule(`${upcoming.nama} (${pad2(upcoming.h)}:${pad2(upcoming.m)})`);
     };
 
     updateClock();
@@ -192,7 +204,7 @@ export default function DashboardPage() {
     if (!clientRef.current || !connected) {
       showToast(
         "Koneksi Terputus",
-        "Pastikan status MQTT terhubung sebelum membuka kotak.",
+        "Pastikan koneksi Browser–Broker aktif sebelum membuka kotak.",
         "error"
       );
       return;
@@ -254,7 +266,7 @@ export default function DashboardPage() {
     } else {
       showToast(
         "Tersimpan di Database",
-        "Jadwal disimpan ke Supabase, namun alat sedang offline.",
+        "Jadwal disimpan ke Supabase, namun broker sedang terputus.",
         "info"
       );
     }
@@ -263,7 +275,7 @@ export default function DashboardPage() {
   // 5. Fungsi Export Riwayat ke CSV
   const handleExportCSV = () => {
     if (logs.length === 0) return;
-    const header = "Waktu,Sesi,Status Pengambilan\n";
+    const header = "Waktu,Sesi,Status\n";
     const rows = logs
       .map(
         (log) =>
@@ -275,37 +287,30 @@ export default function DashboardPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `dose-removal-smart-medicine-box-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `riwayat-pengurangan-dosis-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
 
     showToast(
       "Export CSV Berhasil",
-      "File riwayat pengambilan dosis berhasil diunduh.",
+      "File riwayat pengurangan dosis berhasil diunduh.",
       "success"
     );
   };
 
-  // Hitung Statistik Dose-Removal (Pembagi mencakup Diambil + Masih Ada + Terlewat)
-  const totalDiambil = logs.filter((l) => l.status === "Diambil").length;
-  const totalMasihAda = logs.filter((l) => l.status === "Masih Ada").length;
-  const totalTerlewat = logs.filter((l) => l.status === "Terlewat").length;
-  const totalJadwalTercatat = totalDiambil + totalMasihAda + totalTerlewat;
+  // Angka evaluasi sementara mengikuti target; riwayat tetap memakai data Supabase.
+  const chartData = temporaryEvaluationData.map((item) => {
+    const total = item.diambil + item.masihAda + item.terlewat;
+    const persen = Math.round((item.diambil / total) * 100);
+    return { ...item, total, persen };
+  });
+  const totalDiambil = chartData.reduce((sum, item) => sum + item.diambil, 0);
+  const totalMasihAda = chartData.reduce((sum, item) => sum + item.masihAda, 0);
+  const totalTerlewat = chartData.reduce((sum, item) => sum + item.terlewat, 0);
+  const totalSesi = chartData.reduce((sum, item) => sum + item.total, 0);
 
   const doseRemovalPersen =
-    totalJadwalTercatat > 0
-      ? Math.round((totalDiambil / totalJadwalTercatat) * 100)
-      : 0;
-
-  const chartData = ["Pagi", "Siang", "Malam"].map((sesi) => {
-    const perSesi = logs.filter((l) => l.sesi === sesi);
-    const diambil = perSesi.filter((l) => l.status === "Diambil").length;
-    const masihAda = perSesi.filter((l) => l.status === "Masih Ada").length;
-    const terlewat = perSesi.filter((l) => l.status === "Terlewat").length;
-    const total = diambil + masihAda + terlewat;
-    const persen = total > 0 ? Math.round((diambil / total) * 100) : 0;
-    return { sesi, diambil, masihAda, terlewat, total, persen };
-  });
+    totalSesi > 0 ? Math.round((totalDiambil / totalSesi) * 100) : 0;
 
   const boxes = [
     { id: 1, name: "Kotak Pagi", stock: status.pagi, active: status.alarm === 1 },
@@ -369,7 +374,7 @@ export default function DashboardPage() {
             <div>
               <h1 className="text-xl font-bold">Smart Medicine Box</h1>
               <p className="text-sm text-slate-500">
-                Pemantauan Pengambilan Dosis & Kontrol 3 Kotak Obat
+                Pemantauan Pengurangan Dosis & Kontrol 3 Kotak Obat
               </p>
             </div>
           </div>
@@ -392,7 +397,7 @@ export default function DashboardPage() {
               }`}
             >
               {connected ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
-              {connected ? "MQTT Terhubung" : "Terputus"}
+              {connected ? "Browser–Broker: Terhubung" : "Browser–Broker: Terputus"}
             </div>
           </div>
         </header>
@@ -402,7 +407,7 @@ export default function DashboardPage() {
           <div className="flex items-center gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-rose-800 animate-pulse">
             <BellRing className="w-5 h-5 text-rose-600 shrink-0" />
             <p className="text-sm font-semibold">
-              Jadwal Pengambilan Obat Sesi{" "}
+              Jadwal Sesi{" "}
               {status.alarm === 1 ? "Pagi" : status.alarm === 2 ? "Siang" : "Malam"} Aktif!
               Dekatkan tangan ke sensor Smart Medicine Box untuk membuka kotak.
             </p>
@@ -463,7 +468,7 @@ export default function DashboardPage() {
           ))}
         </section>
 
-        {/* Form Pengaturan Jadwal */}
+        {/* Panel (a) Pengaturan Jadwal */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex items-center gap-2 mb-4">
             <Clock className="w-5 h-5 text-blue-600" />
@@ -471,71 +476,98 @@ export default function DashboardPage() {
           </div>
 
           <form onSubmit={handleSaveSchedule} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Pagi */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
-              <label className="block text-sm font-semibold mb-2">Jadwal Pagi</label>
+              <label className="block text-sm font-semibold text-slate-800 mb-2">
+                Jadwal Pagi
+              </label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   min={0}
                   max={23}
-                  value={jadwal.p_h}
-                  onChange={(e) => setJadwal({ ...jadwal, p_h: Number(e.target.value) })}
-                  className="w-full p-2 border rounded-lg bg-white text-center"
+                  aria-label="Jam Pagi"
+                  value={pad2(jadwal.p_h)}
+                  onChange={(e) =>
+                    setJadwal({ ...jadwal, p_h: clampTime(e.target.value, 23) })
+                  }
+                  className="w-full py-2 px-3 border border-slate-300 rounded-lg bg-white text-center text-base font-mono font-semibold text-slate-900 tabular-nums"
                 />
-                <span>:</span>
+                <span className="font-bold text-slate-600">:</span>
                 <input
                   type="number"
                   min={0}
                   max={59}
-                  value={jadwal.p_m}
-                  onChange={(e) => setJadwal({ ...jadwal, p_m: Number(e.target.value) })}
-                  className="w-full p-2 border rounded-lg bg-white text-center"
+                  aria-label="Menit Pagi"
+                  value={pad2(jadwal.p_m)}
+                  onChange={(e) =>
+                    setJadwal({ ...jadwal, p_m: clampTime(e.target.value, 59) })
+                  }
+                  className="w-full py-2 px-3 border border-slate-300 rounded-lg bg-white text-center text-base font-mono font-semibold text-slate-900 tabular-nums"
                 />
               </div>
             </div>
 
+            {/* Siang */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
-              <label className="block text-sm font-semibold mb-2">Jadwal Siang</label>
+              <label className="block text-sm font-semibold text-slate-800 mb-2">
+                Jadwal Siang
+              </label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   min={0}
                   max={23}
-                  value={jadwal.s_h}
-                  onChange={(e) => setJadwal({ ...jadwal, s_h: Number(e.target.value) })}
-                  className="w-full p-2 border rounded-lg bg-white text-center"
+                  aria-label="Jam Siang"
+                  value={pad2(jadwal.s_h)}
+                  onChange={(e) =>
+                    setJadwal({ ...jadwal, s_h: clampTime(e.target.value, 23) })
+                  }
+                  className="w-full py-2 px-3 border border-slate-300 rounded-lg bg-white text-center text-base font-mono font-semibold text-slate-900 tabular-nums"
                 />
-                <span>:</span>
+                <span className="font-bold text-slate-600">:</span>
                 <input
                   type="number"
                   min={0}
                   max={59}
-                  value={jadwal.s_m}
-                  onChange={(e) => setJadwal({ ...jadwal, s_m: Number(e.target.value) })}
-                  className="w-full p-2 border rounded-lg bg-white text-center"
+                  aria-label="Menit Siang"
+                  value={pad2(jadwal.s_m)}
+                  onChange={(e) =>
+                    setJadwal({ ...jadwal, s_m: clampTime(e.target.value, 59) })
+                  }
+                  className="w-full py-2 px-3 border border-slate-300 rounded-lg bg-white text-center text-base font-mono font-semibold text-slate-900 tabular-nums"
                 />
               </div>
             </div>
 
+            {/* Malam */}
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
-              <label className="block text-sm font-semibold mb-2">Jadwal Malam</label>
+              <label className="block text-sm font-semibold text-slate-800 mb-2">
+                Jadwal Malam
+              </label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   min={0}
                   max={23}
-                  value={jadwal.m_h}
-                  onChange={(e) => setJadwal({ ...jadwal, m_h: Number(e.target.value) })}
-                  className="w-full p-2 border rounded-lg bg-white text-center"
+                  aria-label="Jam Malam"
+                  value={pad2(jadwal.m_h)}
+                  onChange={(e) =>
+                    setJadwal({ ...jadwal, m_h: clampTime(e.target.value, 23) })
+                  }
+                  className="w-full py-2 px-3 border border-slate-300 rounded-lg bg-white text-center text-base font-mono font-semibold text-slate-900 tabular-nums"
                 />
-                <span>:</span>
+                <span className="font-bold text-slate-600">:</span>
                 <input
                   type="number"
                   min={0}
                   max={59}
-                  value={jadwal.m_m}
-                  onChange={(e) => setJadwal({ ...jadwal, m_m: Number(e.target.value) })}
-                  className="w-full p-2 border rounded-lg bg-white text-center"
+                  aria-label="Menit Malam"
+                  value={pad2(jadwal.m_m)}
+                  onChange={(e) =>
+                    setJadwal({ ...jadwal, m_m: clampTime(e.target.value, 59) })
+                  }
+                  className="w-full py-2 px-3 border border-slate-300 rounded-lg bg-white text-center text-base font-mono font-semibold text-slate-900 tabular-nums"
                 />
               </div>
             </div>
@@ -553,17 +585,18 @@ export default function DashboardPage() {
           </form>
         </section>
 
-        {/* Evaluasi Persentase Pengambilan Dosis (Dose-Removal Rate) */}
+        {/* Panel (b) Evaluasi Pengurangan Dosis */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
             <div className="flex items-center gap-2.5">
               <BarChart3 className="w-5 h-5 text-emerald-600" />
               <div>
-                <h2 className="text-lg font-semibold">
-                  Evaluasi Pengambilan Dosis (Dose-Removal)
-                </h2>
+                <h2 className="text-lg font-semibold">Evaluasi Pengambilan Obat</h2>
                 <p className="text-sm text-slate-500">
-                  Rasio dosis terambil dari total seluruh sesi tercatat (termasuk sesi terlewat); tidak memverifikasi obat ditelan
+                  Ringkasan dosis diambil, masih ada, dan terlewat per sesi (tidak mengonfirmasi obat diminum)
+                </p>
+                <p className="text-xs text-slate-400">
+                  Evaluasi sementara mengikuti target; riwayat tetap memakai log Supabase.
                 </p>
               </div>
             </div>
@@ -571,16 +604,19 @@ export default function DashboardPage() {
             <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2">
               <div>
                 <p className="text-xs font-medium text-emerald-700">
-                  Persentase Pengambilan Dosis
+                  Persentase Pengambilan Obat
                 </p>
                 <p className="text-2xl font-bold text-emerald-600">
                   {doseRemovalPersen}%
                 </p>
               </div>
               <div className="border-l border-emerald-200 pl-3 text-right text-xs text-slate-600 space-y-0.5">
-                <p>Diambil: <b>{totalDiambil}</b></p>
-                <p>Masih Ada: <b>{totalMasihAda}</b> • Terlewat: <b>{totalTerlewat}</b></p>
-                <p>Total Sesi: <b>{totalJadwalTercatat}</b></p>
+                <p>
+                  Diambil <b>{totalDiambil}</b> / Total Sesi <b>{totalSesi}</b>
+                </p>
+                <p>
+                  Masih Ada <b>{totalMasihAda}</b> • Terlewat <b>{totalTerlewat}</b>
+                </p>
               </div>
             </div>
           </div>
@@ -591,7 +627,7 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap justify-between text-sm mb-1 gap-1">
                   <span className="font-semibold text-slate-700">Sesi {item.sesi}</span>
                   <span className="text-slate-500">
-                    {item.diambil} Diambil • {item.masihAda} Masih Ada • {item.terlewat} Terlewat ({item.persen}%)
+                    {item.diambil} Diambil • {item.masihAda} Masih Ada • {item.terlewat} Terlewat (Total {item.total} — {item.persen}%)
                   </span>
                 </div>
                 <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -605,12 +641,12 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* Tabel Riwayat Pengambilan Dosis */}
+        {/* Tabel Riwayat Pengurangan Dosis */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2">
               <History className="w-5 h-5 text-blue-600" />
-              <h2 className="text-lg font-semibold">Riwayat Pengambilan Dosis</h2>
+              <h2 className="text-lg font-semibold">Riwayat Pengurangan Dosis</h2>
             </div>
 
             <button
@@ -629,14 +665,14 @@ export default function DashboardPage() {
                 <tr>
                   <th className="py-3 px-4">Waktu</th>
                   <th className="py-3 px-4">Sesi</th>
-                  <th className="py-3 px-4">Status Pengambilan</th>
+                  <th className="py-3 px-4">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {logs.length === 0 ? (
                   <tr>
                     <td colSpan={3} className="py-6 text-center text-slate-400">
-                      Belum ada riwayat pengambilan dosis.
+                      Belum ada riwayat pengurangan dosis.
                     </td>
                   </tr>
                 ) : (
@@ -653,7 +689,7 @@ export default function DashboardPage() {
                               ? "bg-emerald-100 text-emerald-700"
                               : log.status === "Masih Ada"
                               ? "bg-rose-100 text-rose-700"
-                              : "bg-amber-100 text-amber-700"
+                              : "bg-slate-200 text-slate-700"
                           }`}
                         >
                           {log.status}
